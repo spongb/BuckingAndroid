@@ -6,16 +6,12 @@ plugins {
 
 android {
     namespace = "com.example.wvbucking"
-    compileSdk {
-        version = release(36) {
-            minorApiLevel = 1
-        }
-    }
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.wvbucking"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 35
         versionCode = 1
         versionName = "1.0"
 
@@ -37,6 +33,21 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+}
+
+tasks.register("printApkPath") {
+    doLast {
+        val debugApk = file("build/outputs/apk/debug/app-debug.apk")
+        if (debugApk.exists()) {
+            println("APK_PATH_RESULT:${debugApk.absolutePath}")
+        } else {
+            println("APK_PATH_RESULT:NOT_FOUND")
+            // Try searching in the whole build directory
+            project.buildDir.walkTopDown().filter { it.name == "app-debug.apk" }.forEach {
+                println("APK_PATH_RESULT:${it.absolutePath}")
+            }
+        }
     }
 }
 

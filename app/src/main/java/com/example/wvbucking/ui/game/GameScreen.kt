@@ -20,12 +20,17 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.wvbucking.model.GameLog
 import com.example.wvbucking.viewmodel.GameViewModel
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,7 +132,7 @@ fun GameScreen(
                 modifier  = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .height(180.dp)
+                    .height(240.dp)
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -217,6 +222,7 @@ private fun LogCanvas(
     val cutColor     = Color(0xFFE53935)
     val dragColor    = Color(0xFFFFA726)
     val defectColors = remember(log) { log.defects.map { Color(it.type.colorArgb) } }
+    val textMeasurer = rememberTextMeasurer()
 
     Canvas(
         modifier = modifier
@@ -289,61 +295,110 @@ private fun LogCanvas(
         canvasWidthPx = size.width
         val w = size.width
         val h = size.height
-        val mid    = h / 2f
-        val maxHalfH = h * 0.42f
 
-        fun diam2Half(d: Double) = (d / log.buttDiamIn * maxHalfH).toFloat()
+        // ── Zone layout ──────────────────────────────────────────────
+        val diagH      = h * 0.17f          // top: diameter labels & cut-position labels
+        val logTop     = diagH
+        val logBot     = h * 0.79f
+        val logMid     = (logTop + logBot) / 2f
+        val logHalfMax = (logBot - logTop) * 0.45f
+        val rulerY     = logBot + (h - logBot) * 0.38f
 
-        // Log body
+        fun diam2Half(d: Double) = (d / log.buttDiamIn * logHalfMax).toFloat()
+
+        // ── Log body ─────────────────────────────────────────────────
         val logPath = Path().apply {
-            moveTo(0f, mid - diam2Half(log.buttDiamIn))
-            lineTo(w,  mid - diam2Half(log.topDiamIn))
-            lineTo(w,  mid + diam2Half(log.topDiamIn))
-            lineTo(0f, mid + diam2Half(log.buttDiamIn))
+            moveTo(0f, logMid - diam2Half(log.buttDiamIn))
+            lineTo(w,  logMid - diam2Half(log.topDiamIn))
+            lineTo(w,  logMid + diam2Half(log.topDiamIn))
+            lineTo(0f, logMid + diam2Half(log.buttDiamIn))
             close()
         }
         drawPath(logPath, color = woodColor)
         drawPath(logPath, color = Color(0xFF5D4037), style = Stroke(width = 2f))
 
-        // Defect bands
+        // ── Defect bands ─────────────────────────────────────────────
         log.defects.forEachIndexed { idx, defect ->
             val x0 = (defect.startFt / log.lengthFt * w).toFloat()
             val x1 = (defect.endFt   / log.lengthFt * w).toFloat()
             val sH = diam2Half(log.diameterAt(defect.startFt)) * 0.9f
             val eH = diam2Half(log.diameterAt(defect.endFt))   * 0.9f
             val defPath = Path().apply {
-                moveTo(x0, mid - sH); lineTo(x1, mid - eH)
-                lineTo(x1, mid + eH); lineTo(x0, mid + sH)
+                moveTo(x0, logMid - sH); lineTo(x1, logMid - eH)
+                lineTo(x1, logMid + eH); lineTo(x0, logMid + sH)
                 close()
             }
             drawPath(defPath, color = defectColors[idx].copy(alpha = 0.65f))
         }
 
-        // Cut lines — active drag uses live draggingX
+        // ── Diameter callouts ────────────────────────────────────────
+        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f)
+        val diamPositions = buildList<Double> {
+            add(0.0)
+            var ft = 8.0
+            while (ft < log.lengthFt - 2.0) { add(ft); ft += 8.0 }
+            if (last() < log.lengthFt - 0.5) add(log.lengthFt)
+        }
+        for (posFt in diamPositions) {
+            val x       = (posFt / log.lengthFt * w).toFloat().coerceIn(2f, w - 2f)
+            val diam    = log.diameterAt(posFt)
+            val topSurf = logMid - diam2Half(diam)
+            drawLine(
+                color       = Color.White.copy(alpha = 0.40f),
+                start       = Offset(x, diagH * 0.82f),
+                end         = Offset(x, topSurf - 2f),
+                strokeWidth = 1f,
+                pathEffect  = dashEffect
+            )
+            val label = "${diam.roundToInt()}\""
+            val lm    = textMeasurer.measure(label, TextStyle(fontSize = 9.sp, color = Color.White))
+            val lx    = (x - lm.size.width.toFloat() / 2f).coerceIn(0f, w - lm.size.width.toFloat())
+            drawText(lm, topLeft = Offset(lx, 2f))
+        }
+
+        // ── Cut lines ───────────────────────────────────────────────
         val beingDragged = draggingCutFt
         for (cut in playerCuts) {
             val isDragging = beingDragged != null && abs(cut - beingDragged) < 0.4
             val x     = if (isDragging) draggingX else (cut / log.lengthFt * w).toFloat()
             val color = if (isDragging) dragColor  else cutColor
 
-            drawLine(color, Offset(x, 0f), Offset(x, h), strokeWidth = 5f)
-            // Handle circle
-            drawCircle(color = color, radius = 10f, center = Offset(x, mid))
-            // Grip arrows to hint draggability
-            drawLine(Color.White, Offset(x - 14f, mid), Offset(x - 5f,  mid), strokeWidth = 2.5f)
-            drawLine(Color.White, Offset(x +  5f, mid), Offset(x + 14f, mid), strokeWidth = 2.5f)
+            drawLine(color, Offset(x, logTop), Offset(x, logBot), strokeWidth = 5f)
+            drawCircle(color = color, radius = 10f, center = Offset(x, logMid))
+            drawLine(Color.White, Offset(x - 14f, logMid), Offset(x - 5f,  logMid), strokeWidth = 2.5f)
+            drawLine(Color.White, Offset(x +  5f, logMid), Offset(x + 14f, logMid), strokeWidth = 2.5f)
+
+            // Live cut-position label, just above the log body
+            val ft      = if (isDragging) (x / w * log.lengthFt) else cut
+            val half    = (ft * 2).roundToInt()
+            val ftLabel = if (half % 2 == 0) "${half / 2}'" else "${half / 2}.5'"
+            val lm      = textMeasurer.measure(ftLabel, TextStyle(fontSize = 9.sp, color = color, fontWeight = FontWeight.Bold))
+            val lx      = (x - lm.size.width.toFloat() / 2f).coerceIn(0f, w - lm.size.width.toFloat())
+            drawText(lm, topLeft = Offset(lx, diagH - lm.size.height.toFloat() - 2f))
         }
 
-        // Foot-mark ticks every 8 ft
-        var markerFt = 8.0
-        while (markerFt < log.lengthFt) {
-            val x = (markerFt / log.lengthFt * w).toFloat()
+        // ── Foot ruler ───────────────────────────────────────────────
+        drawLine(Color.White.copy(alpha = 0.65f), Offset(0f, rulerY), Offset(w, rulerY), strokeWidth = 1.5f)
+        val tickPositions = buildList<Double> {
+            var ft = 0.0
+            while (ft < log.lengthFt - 0.01) { add(ft); ft += 4.0 }
+            if (last() < log.lengthFt - 0.01) add(log.lengthFt)
+        }
+        for (tickFt in tickPositions) {
+            val x       = (tickFt / log.lengthFt * w).toFloat().coerceIn(0f, w)
+            val isMajor = tickFt % 8.0 < 0.01 || abs(tickFt - log.lengthFt) < 0.01
+            val tickLen = if (isMajor) 7f else 4f
             drawLine(
-                Color.White.copy(alpha = 0.6f),
-                Offset(x, mid - 6f), Offset(x, mid + 6f),
-                strokeWidth = 1.5f
+                Color.White.copy(alpha = if (isMajor) 0.80f else 0.50f),
+                Offset(x, rulerY - tickLen), Offset(x, rulerY + tickLen),
+                strokeWidth = if (isMajor) 1.5f else 1f
             )
-            markerFt += 8.0
+            if (isMajor) {
+                val label = "${tickFt.toInt()}'"
+                val lm    = textMeasurer.measure(label, TextStyle(fontSize = 9.sp, color = Color.White.copy(alpha = 0.85f)))
+                val lx    = (x - lm.size.width.toFloat() / 2f).coerceIn(0f, w - lm.size.width.toFloat())
+                drawText(lm, topLeft = Offset(lx, rulerY + tickLen + 2f))
+            }
         }
     }
 }
