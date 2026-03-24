@@ -1,0 +1,4 @@
+<resources>
+
+    <style name="Theme.WVBucking" parent="Theme.MaterialComponents.Light" />
+</resources>
